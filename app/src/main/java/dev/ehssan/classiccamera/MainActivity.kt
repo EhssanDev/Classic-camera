@@ -4,46 +4,48 @@ import android.Manifest
 import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.app.Dialog
-import android.content.res.ColorStateList
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.view.GestureDetector
-import android.view.MotionEvent
-import android.widget.SeekBar
-import androidx.camera.core.FocusMeteringAction
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Rational
 import android.util.Size
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
-import androidx.camera.video.FallbackStrategy
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -52,6 +54,7 @@ import androidx.camera.core.ViewPort
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -67,58 +70,62 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
-    private val bg = Color.rgb(16, 14, 12)
-    private val panel = Color.rgb(28, 25, 22)
-    private val amber = Color.rgb(245, 184, 61)
-    private val sub = Color.rgb(160, 152, 140)
-    private val red = Color.rgb(222, 64, 56)
+    // ----- palette -----
+    private val bg = Color.rgb(8, 8, 9)
+    private val surface = Color.rgb(21, 21, 23)
+    private val surface2 = Color.rgb(34, 34, 37)
+    private val hair = Color.rgb(44, 44, 48)
+    private val ink = Color.rgb(245, 245, 242)
+    private val sub = Color.rgb(142, 142, 147)
+    private val amber = Color.rgb(242, 184, 75)
+    private val red = Color.rgb(230, 66, 58)
 
     private val main = Handler(Looper.getMainLooper())
     private val fx = FxProcessor()
 
-    private lateinit var root: LinearLayout
     private lateinit var previewView: PreviewView
+    private lateinit var vf: FrameLayout
     private lateinit var flashOverlay: View
-    private lateinit var tagView: TextView
+    private lateinit var grid: GridView
     private lateinit var recView: TextView
-    private lateinit var carousel: LinearLayout
-    private lateinit var shutterInner: View
+    private lateinit var counter: TextView
+    private lateinit var countdownView: TextView
+    private lateinit var focusRing: View
+    private lateinit var tagView: TextView
+    private lateinit var lensRow: LinearLayout
+    private lateinit var lensScroll: HorizontalScrollView
     private lateinit var photoTab: TextView
     private lateinit var videoTab: TextView
+    private lateinit var shutterInner: View
     private lateinit var thumb: ImageView
-    private lateinit var flashBtn: TextView
+    private lateinit var flashBtn: ImageView
+    private lateinit var timerBtn: ImageView
+    private lateinit var timerBadge: TextView
+    private lateinit var gridBtn: ImageView
 
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
+    private var audioRec: AudioRec? = null
     private var look: Look = Cams.all[0]
     private var front = false
     private var videoMode = false
     private var flash = ImageCapture.FLASH_MODE_OFF
     private var lastUri: Uri? = null
     private var recSeconds = 0
-    private val cards = HashMap<String, LinearLayout>()
-    private lateinit var hscroll: HorizontalScrollView
-    private lateinit var vf: FrameLayout
-    private lateinit var grid: GridView
-    private lateinit var countdownView: TextView
-    private lateinit var counter: TextView
-    private lateinit var timerBtn: TextView
-    private lateinit var gridBtn: TextView
-    private lateinit var focusRing: View
-    private var developCard: View? = null
-    private var audioRec: AudioRec? = null
     private var counting = false
     private var timerSec = 0
     private var audioMode = VAudio.AUTO
     private var filmLimit = false
     private var gridOn = false
+    private var developCard: View? = null
+    private val lenses = HashMap<String, TextView>()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun prefs() = getSharedPreferences("cc", Context.MODE_PRIVATE)
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private fun toast(id: Int) = Toast.makeText(this, id, Toast.LENGTH_SHORT).show()
 
     private fun rounded(c: Int, r: Int, stroke: Int = 0, sc: Int = 0): GradientDrawable {
         val d = GradientDrawable()
@@ -128,13 +135,19 @@ class MainActivity : ComponentActivity() {
         return d
     }
 
-    private fun label(t: String, sp: Float, c: Int = Color.WHITE, bold: Boolean = false): TextView {
+    private fun label(t: String, sp: Float, c: Int = ink, weight: String = "sans-serif", spacing: Float = 0f): TextView {
         val v = TextView(this)
         v.text = t
         v.textSize = sp
         v.setTextColor(c)
-        if (bold) v.typeface = Typeface.DEFAULT_BOLD
+        v.typeface = Typeface.create(weight, Typeface.NORMAL)
+        if (spacing != 0f) v.letterSpacing = spacing
         return v
+    }
+
+    private fun tagOf(l: Look): String {
+        val id = resources.getIdentifier("tag_" + l.id, "string", packageName)
+        return if (id != 0) getString(id) else l.tag
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -176,58 +189,61 @@ class MainActivity : ComponentActivity() {
         box.orientation = LinearLayout.VERTICAL
         box.gravity = Gravity.CENTER
         box.setBackgroundColor(bg)
-        box.setPadding(dp(32), dp(32), dp(32), dp(32))
-        box.addView(label("📷", 48f).also { it.gravity = Gravity.CENTER })
-        box.addView(label("نحتاج إذن الكاميرا", 20f, Color.WHITE, true).also { it.gravity = Gravity.CENTER; it.setPadding(0, dp(12), 0, dp(6)) })
-        box.addView(label("بدونه لا يمكن عرض الصورة. أذن الميكروفون اختياري ويلزم للفيديو بصوت.", 14f, sub).also { it.gravity = Gravity.CENTER })
-        val b = label("فتح الإعدادات", 16f, Color.BLACK, true)
+        box.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        box.setPadding(dp(36), dp(36), dp(36), dp(36))
+        val ic = ImageView(this)
+        ic.setImageResource(R.drawable.ic_flip)
+        ic.imageTintList = ColorStateList.valueOf(amber)
+        box.addView(ic, LinearLayout.LayoutParams(dp(48), dp(48)))
+        box.addView(label(getString(R.string.perm_title), 22f, ink, "sans-serif-medium").also { it.gravity = Gravity.CENTER; it.setPadding(0, dp(18), 0, dp(8)) })
+        box.addView(label(getString(R.string.perm_body), 14f, sub).also { it.gravity = Gravity.CENTER; it.setLineSpacing(0f, 1.2f) })
+        val b = label(getString(R.string.perm_button), 15f, Color.BLACK, "sans-serif-medium")
         b.gravity = Gravity.CENTER
-        b.background = rounded(amber, 14)
-        b.setPadding(dp(24), dp(14), dp(24), dp(14))
+        b.background = rounded(amber, 28)
+        b.setPadding(dp(28), dp(14), dp(28), dp(14))
         b.setOnClickListener {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
-        box.addView(b, LinearLayout.LayoutParams(-2, -2).also { it.topMargin = dp(20) })
+        box.addView(b, LinearLayout.LayoutParams(-2, -2).also { it.topMargin = dp(26) })
         setContentView(box)
     }
 
     // ---------- UI ----------
 
+    private fun iconBtn(res: Int): ImageView {
+        val v = ImageView(this)
+        v.setImageResource(res)
+        v.imageTintList = ColorStateList.valueOf(ink)
+        v.setPadding(dp(10), dp(10), dp(10), dp(10))
+        v.background = rounded(surface, 22)
+        return v
+    }
+
     private fun build() {
-        root = LinearLayout(this)
+        val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(bg)
+        root.layoutDirection = View.LAYOUT_DIRECTION_LTR
         root.setOnApplyWindowInsetsListener { v, ins ->
             val b = ins.getInsets(WindowInsets.Type.systemBars())
             v.setPadding(b.left, b.top, b.right, b.bottom)
             ins
         }
 
-        // top bar
+        // ----- top bar -----
         val top = LinearLayout(this)
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(16), dp(8), dp(12), dp(4))
-        top.addView(label("Classic Camera", 18f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
-        fun chip(t: String): TextView {
-            val c = label(t, 13f, Color.WHITE, true)
-            c.setPadding(dp(11), dp(8), dp(11), dp(8))
-            c.background = rounded(panel, 18)
-            top.addView(c, LinearLayout.LayoutParams(-2, -2).also { it.marginStart = dp(6) })
-            return c
+        top.setPadding(dp(20), dp(10), dp(16), dp(10))
+        val word = LinearLayout(this)
+        word.orientation = LinearLayout.VERTICAL
+        word.addView(label("CLASSIC", 15f, ink, "sans-serif-medium", 0.28f))
+        word.addView(label("CAMERA", 10f, amber, "sans-serif-medium", 0.55f))
+        top.addView(word, LinearLayout.LayoutParams(0, -2, 1f))
+
+        fun add(v: View) {
+            top.addView(v, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = dp(8) })
         }
-        timerBtn = chip("")
-        timerBtn.setOnClickListener {
-            timerSec = when (timerSec) { 0 -> 3; 3 -> 10; else -> 0 }
-            prefs().edit().putInt("timer", timerSec).apply()
-            updateTop()
-        }
-        gridBtn = chip("▦")
-        gridBtn.setOnClickListener {
-            gridOn = !gridOn
-            prefs().edit().putBoolean("grid", gridOn).apply()
-            updateTop()
-        }
-        flashBtn = chip("")
+        flashBtn = iconBtn(R.drawable.ic_flash_off)
         flashBtn.setOnClickListener {
             flash = when (flash) {
                 ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_AUTO
@@ -236,11 +252,40 @@ class MainActivity : ComponentActivity() {
             }
             applyFlash()
         }
-        chip("⚙").setOnClickListener { showSettings() }
+        add(flashBtn)
+        timerBtn = iconBtn(R.drawable.ic_timer)
+        timerBtn.contentDescription = getString(R.string.cd_timer)
+        timerBadge = label("", 9f, Color.BLACK, "sans-serif-medium")
+        timerBadge.gravity = Gravity.CENTER
+        timerBadge.background = rounded(amber, 8)
+        timerBadge.setPadding(dp(4), 0, dp(4), 0)
+        val tw = FrameLayout(this)
+        tw.addView(timerBtn, FrameLayout.LayoutParams(-1, -1))
+        tw.addView(timerBadge, FrameLayout.LayoutParams(-2, dp(15), Gravity.BOTTOM or Gravity.END))
+        tw.setOnClickListener {
+            timerSec = when (timerSec) { 0 -> 3; 3 -> 10; else -> 0 }
+            prefs().edit().putInt("timer", timerSec).apply()
+            updateTop()
+        }
+        add(tw)
+        gridBtn = iconBtn(R.drawable.ic_grid)
+        gridBtn.contentDescription = getString(R.string.cd_grid)
+        gridBtn.setOnClickListener {
+            gridOn = !gridOn
+            prefs().edit().putBoolean("grid", gridOn).apply()
+            updateTop()
+        }
+        add(gridBtn)
+        val sb = iconBtn(R.drawable.ic_settings)
+        sb.contentDescription = getString(R.string.cd_settings)
+        sb.setOnClickListener { showSettings() }
+        add(sb)
         root.addView(top, LinearLayout.LayoutParams(-1, -2))
 
-        // viewfinder
+        // ----- viewfinder -----
         vf = FrameLayout(this)
+        vf.background = rounded(Color.BLACK, 24)
+        vf.clipToOutline = true
         previewView = PreviewView(this)
         previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
         previewView.setBackgroundColor(Color.BLACK)
@@ -251,20 +296,24 @@ class MainActivity : ComponentActivity() {
         flashOverlay.setBackgroundColor(Color.WHITE)
         flashOverlay.alpha = 0f
         vf.addView(flashOverlay, FrameLayout.LayoutParams(-1, -1))
-        recView = label("", 14f, Color.WHITE, true)
-        recView.background = rounded(Color.argb(170, 200, 30, 30), 14)
-        recView.setPadding(dp(12), dp(5), dp(12), dp(5))
+
+        recView = label("", 13f, Color.WHITE, "sans-serif-medium", 0.05f)
+        recView.background = rounded(Color.argb(200, 200, 34, 34), 16)
+        recView.setPadding(dp(14), dp(6), dp(14), dp(6))
         recView.visibility = View.GONE
-        vf.addView(recView, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also { it.topMargin = dp(12) })
-        counter = label("", 12f, Color.WHITE, true)
-        counter.background = rounded(Color.argb(150, 0, 0, 0), 12)
-        counter.setPadding(dp(10), dp(4), dp(10), dp(4))
+        vf.addView(recView, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also { it.topMargin = dp(14) })
+
+        counter = label("", 12f, ink, "sans-serif-medium", 0.08f)
+        counter.background = rounded(Color.argb(160, 0, 0, 0), 14)
+        counter.setPadding(dp(12), dp(5), dp(12), dp(5))
         counter.visibility = View.GONE
-        vf.addView(counter, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).also { it.leftMargin = dp(12); it.bottomMargin = dp(12) })
-        countdownView = label("", 96f, Color.WHITE, true)
-        countdownView.setShadowLayer(16f, 0f, 0f, Color.BLACK)
+        vf.addView(counter, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).also { it.leftMargin = dp(14); it.bottomMargin = dp(14) })
+
+        countdownView = label("", 110f, Color.WHITE, "sans-serif-thin")
+        countdownView.setShadowLayer(20f, 0f, 0f, Color.BLACK)
         countdownView.visibility = View.GONE
         vf.addView(countdownView, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+
         focusRing = View(this)
         focusRing.background = GradientDrawable().also { it.shape = GradientDrawable.OVAL; it.setColor(Color.TRANSPARENT); it.setStroke(dp(2), amber) }
         focusRing.alpha = 0f
@@ -296,98 +345,112 @@ class MainActivity : ComponentActivity() {
             if (!zoom.isInProgress && e.pointerCount == 1) taps.onTouchEvent(e)
             true
         }
-        root.addView(vf, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(vf, LinearLayout.LayoutParams(-1, 0, 1f).also { it.leftMargin = dp(12); it.rightMargin = dp(12) })
 
-        // bottom panel
-        val bp = LinearLayout(this)
-        bp.orientation = LinearLayout.VERTICAL
-        bp.setBackgroundColor(panel)
-        bp.setPadding(0, dp(10), 0, dp(12))
-
-        tagView = label("", 13f, sub)
+        // ----- lens picker -----
+        tagView = label("", 12f, sub)
         tagView.gravity = Gravity.CENTER
-        bp.addView(tagView, LinearLayout.LayoutParams(-1, -2))
+        tagView.setPadding(dp(20), dp(14), dp(20), dp(2))
+        tagView.maxLines = 1
+        tagView.ellipsize = android.text.TextUtils.TruncateAt.END
+        root.addView(tagView, LinearLayout.LayoutParams(-1, -2))
 
-        val hs = HorizontalScrollView(this)
-        hscroll = hs
-        hs.isHorizontalScrollBarEnabled = false
-        carousel = LinearLayout(this)
-        carousel.setPadding(dp(12), dp(10), dp(12), dp(6))
+        lensScroll = HorizontalScrollView(this)
+        lensScroll.isHorizontalScrollBarEnabled = false
+        lensRow = LinearLayout(this)
+        lensRow.gravity = Gravity.CENTER_VERTICAL
+        lensRow.setPadding(dp(16), dp(8), dp(16), dp(8))
         for (l in Cams.all) {
-            val c = LinearLayout(this)
-            c.orientation = LinearLayout.VERTICAL
-            c.gravity = Gravity.CENTER
-            c.setPadding(dp(6), dp(8), dp(6), dp(8))
-            c.addView(label(l.icon, 24f).also { it.gravity = Gravity.CENTER })
-            c.addView(label(l.name, 11f, Color.WHITE, true).also { it.gravity = Gravity.CENTER })
-            c.setOnClickListener {
+            val t = label(l.name, 14f, sub, "sans-serif-medium")
+            t.gravity = Gravity.CENTER
+            t.setPadding(dp(16), 0, dp(16), 0)
+            t.setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 pick(l)
             }
-            cards[l.id] = c
-            carousel.addView(c, LinearLayout.LayoutParams(dp(86), -2).also { it.marginEnd = dp(8) })
+            lenses[l.id] = t
+            lensRow.addView(t, LinearLayout.LayoutParams(-2, dp(38)).also { it.marginEnd = dp(6) })
         }
-        hs.addView(carousel)
-        bp.addView(hs, LinearLayout.LayoutParams(-1, -2))
+        lensScroll.addView(lensRow)
+        root.addView(lensScroll, LinearLayout.LayoutParams(-1, -2))
 
-        // mode
-        val mode = LinearLayout(this)
-        mode.gravity = Gravity.CENTER
-        photoTab = label("صورة", 14f, amber, true)
-        videoTab = label("فيديو", 14f, sub, true)
-        for (t in listOf(photoTab, videoTab)) t.setPadding(dp(20), dp(6), dp(20), dp(6))
+        // ----- mode switch -----
+        val modeBox = LinearLayout(this)
+        modeBox.gravity = Gravity.CENTER
+        val pill = LinearLayout(this)
+        pill.background = rounded(surface, 20)
+        pill.setPadding(dp(3), dp(3), dp(3), dp(3))
+        photoTab = label(getString(R.string.mode_photo), 11f, Color.BLACK, "sans-serif-medium", 0.16f)
+        videoTab = label(getString(R.string.mode_video), 11f, sub, "sans-serif-medium", 0.16f)
+        for (t in listOf(photoTab, videoTab)) {
+            t.gravity = Gravity.CENTER
+            t.setPadding(dp(22), dp(8), dp(22), dp(8))
+            pill.addView(t)
+        }
         photoTab.setOnClickListener { setMode(false) }
         videoTab.setOnClickListener { setMode(true) }
-        mode.addView(photoTab)
-        mode.addView(videoTab)
-        bp.addView(mode, LinearLayout.LayoutParams(-1, -2))
+        modeBox.addView(pill)
+        root.addView(modeBox, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(6) })
 
-        // controls
+        // ----- controls -----
         val row = LinearLayout(this)
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(28), dp(6), dp(28), 0)
+        row.setPadding(dp(32), dp(14), dp(32), dp(16))
         thumb = ImageView(this)
         thumb.scaleType = ImageView.ScaleType.CENTER_CROP
-        thumb.background = rounded(Color.rgb(44, 40, 36), 12, 1, Color.rgb(70, 64, 58))
+        thumb.background = rounded(surface, 14, 1, hair)
         thumb.clipToOutline = true
+        thumb.contentDescription = getString(R.string.cd_gallery)
         thumb.setOnClickListener { openLast() }
-        row.addView(thumb, LinearLayout.LayoutParams(dp(52), dp(52)))
+        row.addView(thumb, LinearLayout.LayoutParams(dp(54), dp(54)))
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
         val shutter = FrameLayout(this)
-        shutter.background = rounded(Color.TRANSPARENT, 40, 4, Color.WHITE)
+        shutter.background = rounded(Color.TRANSPARENT, 44, 3, ink)
+        shutter.contentDescription = getString(R.string.cd_shutter)
         shutterInner = View(this)
-        shutterInner.background = rounded(Color.WHITE, 40)
-        shutter.addView(shutterInner, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER))
+        shutter.addView(shutterInner, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
         shutter.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             onShutter()
         }
-        row.addView(shutter, LinearLayout.LayoutParams(dp(80), dp(80)))
+        row.addView(shutter, LinearLayout.LayoutParams(dp(82), dp(82)))
         row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
-        val flip = label("🔄", 22f)
-        flip.gravity = Gravity.CENTER
-        flip.background = rounded(Color.rgb(44, 40, 36), 26)
+        val flip = iconBtn(R.drawable.ic_flip)
+        flip.contentDescription = getString(R.string.cd_flip)
+        flip.setPadding(dp(14), dp(14), dp(14), dp(14))
+        flip.background = rounded(surface, 27)
         flip.setOnClickListener {
             if (recording != null) return@setOnClickListener
             front = !front
             bind()
         }
-        row.addView(flip, LinearLayout.LayoutParams(dp(52), dp(52)))
-        bp.addView(row, LinearLayout.LayoutParams(-1, -2))
-        root.addView(bp, LinearLayout.LayoutParams(-1, -2))
+        row.addView(flip, LinearLayout.LayoutParams(dp(54), dp(54)))
+        root.addView(row, LinearLayout.LayoutParams(-1, -2))
 
         setContentView(root)
-        refreshCards()
+        setMode(false)
+        refreshLenses()
         updateTop()
         loadLatest()
     }
 
+    private fun setShutter(state: Int) { // 0 photo, 1 video idle, 2 recording
+        val lp = shutterInner.layoutParams as FrameLayout.LayoutParams
+        when (state) {
+            0 -> { lp.width = dp(64); lp.height = dp(64); shutterInner.background = rounded(ink, 32) }
+            1 -> { lp.width = dp(64); lp.height = dp(64); shutterInner.background = rounded(red, 32) }
+            else -> { lp.width = dp(30); lp.height = dp(30); shutterInner.background = rounded(red, 8) }
+        }
+        shutterInner.layoutParams = lp
+    }
+
     private fun updateTop() {
-        timerBtn.text = if (timerSec == 0) "⏱" else "⏱ $timerSec"
-        timerBtn.setTextColor(if (timerSec == 0) Color.WHITE else amber)
-        gridBtn.setTextColor(if (gridOn) amber else Color.WHITE)
+        timerBtn.imageTintList = ColorStateList.valueOf(if (timerSec == 0) ink else amber)
+        timerBadge.visibility = if (timerSec == 0) View.GONE else View.VISIBLE
+        timerBadge.text = "${timerSec}s"
+        gridBtn.imageTintList = ColorStateList.valueOf(if (gridOn) amber else ink)
         grid.on = gridOn
         grid.aspect = look.aspect
         grid.invalidate()
@@ -401,8 +464,23 @@ class MainActivity : ComponentActivity() {
         val lim = Cams.exposures(look.id)
         if (filmLimit && lim > 0) {
             counter.visibility = View.VISIBLE
-            counter.text = "🎞 ${shots(look.id)}/$lim"
+            counter.text = getString(R.string.format_roll, shots(look.id), lim)
         } else counter.visibility = View.GONE
+    }
+
+    private fun refreshLenses() {
+        for ((id, t) in lenses) {
+            val on = id == look.id
+            t.setTextColor(if (on) Color.BLACK else sub)
+            t.background = if (on) rounded(ink, 19) else null
+        }
+        tagView.text = tagOf(look)
+        lenses[look.id]?.let { c -> lensScroll.post { lensScroll.smoothScrollTo(c.left - (lensScroll.width - c.width) / 2, 0) } }
+        if (::grid.isInitialized) {
+            grid.aspect = look.aspect
+            grid.invalidate()
+            updateCounter()
+        }
     }
 
     private fun step(d: Int) {
@@ -429,49 +507,41 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun refreshCards() {
-        for ((id, c) in cards) {
-            val on = id == look.id
-            c.background = if (on) rounded(Color.argb(40, 245, 184, 61), 14, 2, amber) else rounded(Color.rgb(36, 32, 28), 14)
-        }
-        tagView.text = look.name + " · " + look.tag
-        cards[look.id]?.let { c -> hscroll.post { hscroll.smoothScrollTo(c.left - dp(120), 0) } }
-        if (::grid.isInitialized) {
-            grid.aspect = look.aspect
-            grid.invalidate()
-            updateCounter()
-        }
-    }
-
     private fun setMode(v: Boolean) {
         if (recording != null) return
         videoMode = v
-        photoTab.setTextColor(if (v) sub else amber)
-        videoTab.setTextColor(if (v) amber else sub)
-        shutterInner.background = rounded(if (v) red else Color.WHITE, 40)
+        val on = rounded(ink, 17)
+        photoTab.background = if (v) null else on
+        videoTab.background = if (v) rounded(ink, 17) else null
+        photoTab.setTextColor(if (v) sub else Color.BLACK)
+        videoTab.setTextColor(if (v) Color.BLACK else sub)
+        setShutter(if (v) 1 else 0)
     }
 
     private fun applyFlash() {
         imageCapture?.flashMode = flash
-        flashBtn.text = when (flash) {
-            ImageCapture.FLASH_MODE_AUTO -> "⚡ تلقائي"
-            ImageCapture.FLASH_MODE_ON -> "⚡ تشغيل"
-            else -> "⚡ إيقاف"
+        val (res, cd, active) = when (flash) {
+            ImageCapture.FLASH_MODE_AUTO -> Triple(R.drawable.ic_flash_auto, R.string.cd_flash_auto, true)
+            ImageCapture.FLASH_MODE_ON -> Triple(R.drawable.ic_flash, R.string.cd_flash_on, true)
+            else -> Triple(R.drawable.ic_flash_off, R.string.cd_flash_off, false)
         }
+        flashBtn.setImageResource(res)
+        flashBtn.contentDescription = getString(cd)
+        flashBtn.imageTintList = ColorStateList.valueOf(if (active) amber else ink)
     }
 
     // ---------- camera ----------
 
     private fun pick(l: Look) {
         if (recording != null) {
-            toast("أوقف التسجيل أولاً")
+            toast(R.string.toast_stop_first)
             return
         }
         val ratioChanged = l.aspect != look.aspect
         look = l
         fx.look = l
         prefs().edit().putString("look", l.id).apply()
-        refreshCards()
+        refreshLenses()
         if (ratioChanged) bind()
     }
 
@@ -518,7 +588,7 @@ class MainActivity : ComponentActivity() {
             videoCapture = vc
             applyFlash()
         } catch (e: Exception) {
-            toast("تعذر تشغيل الكاميرا")
+            toast(R.string.toast_cam_fail)
         }
     }
 
@@ -577,13 +647,13 @@ class MainActivity : ComponentActivity() {
         if (filmLimit && lim > 0 && shots(look.id) >= lim) {
             Sfx.filmEnd()
             AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("انتهى الفيلم")
-                .setMessage("استهلكت ${lim} صورة في ${look.name}. هل تريد تركيب فيلم جديد؟")
-                .setPositiveButton("فيلم جديد") { _, _ ->
+                .setTitle(R.string.film_end_title)
+                .setMessage(getString(R.string.film_end_msg, lim, look.name))
+                .setPositiveButton(R.string.film_new) { _, _ ->
                     prefs().edit().putInt("shots_${look.id}", 0).apply()
                     updateCounter()
                 }
-                .setNegativeButton("إلغاء", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
             return
         }
@@ -607,7 +677,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onError(e: ImageCaptureException) {
-                toast("تعذر حفظ الصورة")
+                toast(R.string.toast_photo_fail)
             }
         })
     }
@@ -682,27 +752,27 @@ class MainActivity : ComponentActivity() {
         recording = pr.start(ContextCompat.getMainExecutor(this)) { ev ->
             if (ev is VideoRecordEvent.Start) {
                 ar?.start()
-                fx.recStart = android.os.SystemClock.uptimeMillis()
+                fx.recStart = SystemClock.uptimeMillis()
                 fx.recording = true
                 recSeconds = 0
-                recView.text = "● 00:00"
+                recView.text = "●  00:00"
                 recView.visibility = View.VISIBLE
-                shutterInner.background = rounded(red, 10)
+                setShutter(2)
                 main.postDelayed(tick, 1000)
             } else if (ev is VideoRecordEvent.Finalize) {
                 fx.recording = false
                 recording = null
                 audioRec = null
                 main.removeCallbacks(tick)
-                shutterInner.background = rounded(red, 40)
+                setShutter(1)
                 if (ev.hasError()) {
                     recView.visibility = View.GONE
                     ar?.let { a -> Thread { a.stop() }.start() }
-                    toast("تعذر حفظ الفيديو")
+                    toast(R.string.toast_video_fail)
                 } else {
                     val uri = ev.outputResults.outputUri
                     if (ar != null) {
-                        recView.text = "جارٍ إضافة الصوت الكلاسيكي…"
+                        recView.text = getString(R.string.rec_processing)
                         Thread {
                             ar.stop()
                             val ok = ar.mux(applicationContext, uri)
@@ -711,7 +781,7 @@ class MainActivity : ComponentActivity() {
                                 lastUri = uri
                                 showThumb()
                                 popThumb()
-                                if (!ok) toast("حُفظ الفيديو بدون صوت")
+                                if (!ok) toast(R.string.toast_no_audio)
                             }
                         }.start()
                     } else {
@@ -738,7 +808,7 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             if (recording == null) return
             recSeconds++
-            recView.text = String.format(Locale.US, "● %02d:%02d", recSeconds / 60, recSeconds % 60)
+            recView.text = String.format(Locale.US, "●  %02d:%02d", recSeconds / 60, recSeconds % 60)
             main.postDelayed(this, 1000)
         }
     }
@@ -747,62 +817,73 @@ class MainActivity : ComponentActivity() {
 
     private fun showSettings() {
         val d = Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+        val scroll = android.widget.ScrollView(this)
         val sheet = LinearLayout(this)
         sheet.orientation = LinearLayout.VERTICAL
-        sheet.setPadding(dp(20), dp(16), dp(20), dp(24))
+        sheet.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        sheet.setPadding(dp(22), dp(10), dp(22), dp(28))
         val bgd = GradientDrawable()
-        bgd.setColor(panel)
-        bgd.cornerRadii = floatArrayOf(dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), 0f, 0f, 0f, 0f)
-        sheet.background = bgd
+        bgd.setColor(surface)
+        val r = dp(28).toFloat()
+        bgd.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        scroll.background = bgd
+        scroll.addView(sheet)
 
-        fun title(t: String) = label(t, 13f, sub, true).also { it.setPadding(0, dp(14), 0, dp(6)) }
+        val handle = View(this)
+        handle.background = rounded(hair, 3)
+        sheet.addView(handle, LinearLayout.LayoutParams(dp(40), dp(5)).also { it.gravity = Gravity.CENTER_HORIZONTAL; it.bottomMargin = dp(14) })
+        sheet.addView(label(getString(R.string.settings_title), 22f, ink, "sans-serif-medium"))
+
+        fun section(t: String) = label(t, 11f, amber, "sans-serif-medium", 0.2f).also { it.setPadding(0, dp(24), 0, dp(4)) }
+        fun divider() = View(this).also { it.setBackgroundColor(hair) }
         fun switchRow(t: String, desc: String?, on: Boolean, ch: (Boolean) -> Unit): LinearLayout {
-            val r = LinearLayout(this)
-            r.gravity = Gravity.CENTER_VERTICAL
-            r.setPadding(0, dp(8), 0, dp(8))
+            val row = LinearLayout(this)
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, dp(12), 0, dp(12))
             val tx = LinearLayout(this)
             tx.orientation = LinearLayout.VERTICAL
-            tx.addView(label(t, 15f, Color.WHITE, true))
-            if (desc != null) tx.addView(label(desc, 12f, sub))
-            r.addView(tx, LinearLayout.LayoutParams(0, -2, 1f))
+            tx.addView(label(t, 15f, ink, "sans-serif-medium"))
+            if (desc != null) tx.addView(label(desc, 12f, sub).also { it.setPadding(0, dp(2), dp(12), 0) })
+            row.addView(tx, LinearLayout.LayoutParams(0, -2, 1f))
             val s = android.widget.Switch(this)
             s.isChecked = on
-            s.thumbTintList = ColorStateList.valueOf(amber)
-            s.trackTintList = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(Color.argb(130, 245, 184, 61), Color.rgb(70, 64, 58))
-            )
+            s.thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Color.WHITE, Color.rgb(170, 170, 175)))
+            s.trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(amber, surface2))
             s.setOnCheckedChangeListener { _, v -> ch(v) }
-            r.addView(s)
-            return r
+            row.addView(s)
+            return row
         }
 
-        sheet.addView(label("الإعدادات", 20f, Color.WHITE, true))
-
-        sheet.addView(title("الصوت"))
-        sheet.addView(switchRow("المؤثرات الصوتية الكلاسيكية", "صوت الغالق والتحويل والمؤقّت لكل كاميرا", Sfx.enabled) {
+        sheet.addView(section(getString(R.string.sec_sound)))
+        sheet.addView(switchRow(getString(R.string.set_sfx), getString(R.string.set_sfx_d), Sfx.enabled) {
             Sfx.enabled = it
             prefs().edit().putBoolean("sound", it).apply()
             if (it) Sfx.shutter(look.id)
         })
-        sheet.addView(label("صوت الفيديو", 15f, Color.WHITE, true).also { it.setPadding(0, dp(10), 0, dp(6)) })
+        sheet.addView(divider(), LinearLayout.LayoutParams(-1, 1))
+        sheet.addView(label(getString(R.string.set_vsound), 15f, ink, "sans-serif-medium").also { it.setPadding(0, dp(14), 0, dp(10)) })
         val seg = LinearLayout(this)
+        seg.background = rounded(bg, 14)
+        seg.setPadding(dp(3), dp(3), dp(3), dp(3))
         val desc = label("", 12f, sub)
+        desc.setPadding(0, dp(10), 0, 0)
         fun segUpdate() {
             for (i in 0 until seg.childCount) {
-                val m = (seg.getChildAt(i).tag as Int)
-                val sel = m == audioMode
-                (seg.getChildAt(i) as TextView).setTextColor(if (sel) Color.BLACK else Color.WHITE)
-                seg.getChildAt(i).background = rounded(if (sel) amber else Color.rgb(44, 40, 36), 12)
+                val tv = seg.getChildAt(i) as TextView
+                val sel = (tv.tag as Int) == audioMode
+                tv.setTextColor(if (sel) Color.BLACK else sub)
+                tv.background = if (sel) rounded(ink, 11) else null
             }
-            desc.text = when (audioMode) {
-                VAudio.AUTO -> "تخفيض جودة الصوت تلقائياً ليناسب الكاميرا المختارة (شريط قديم، همس، ترددات محدودة)."
-                VAudio.NORMAL -> "صوت واضح بجودة عادية."
-                else -> "فيديو صامت مثل أفلام الزمن الأول."
-            }
+            desc.text = getString(
+                when (audioMode) {
+                    VAudio.AUTO -> R.string.vs_auto_d
+                    VAudio.NORMAL -> R.string.vs_normal_d
+                    else -> R.string.vs_off_d
+                }
+            )
         }
-        for (m in listOf(VAudio.AUTO, VAudio.NORMAL, VAudio.OFF)) {
-            val t = label(VAudio.describe(m), 14f, Color.WHITE, true)
+        for ((m, res) in listOf(VAudio.AUTO to R.string.vs_auto, VAudio.NORMAL to R.string.vs_normal, VAudio.OFF to R.string.vs_off)) {
+            val t = label(getString(res), 13f, sub, "sans-serif-medium")
             t.gravity = Gravity.CENTER
             t.tag = m
             t.setPadding(0, dp(10), 0, dp(10))
@@ -811,20 +892,19 @@ class MainActivity : ComponentActivity() {
                 prefs().edit().putInt("audioMode", m).apply()
                 segUpdate()
             }
-            seg.addView(t, LinearLayout.LayoutParams(0, -2, 1f).also { it.marginEnd = dp(6) })
+            seg.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        sheet.addView(seg)
-        desc.setPadding(0, dp(6), 0, 0)
+        sheet.addView(seg, LinearLayout.LayoutParams(-1, -2))
         sheet.addView(desc)
         segUpdate()
 
-        sheet.addView(title("الصورة"))
-        sheet.addView(label("قوة التأثير", 15f, Color.WHITE, true))
+        sheet.addView(section(getString(R.string.sec_picture)))
+        sheet.addView(label(getString(R.string.set_strength), 15f, ink, "sans-serif-medium").also { it.setPadding(0, dp(12), 0, dp(4)) })
         val sb = SeekBar(this)
         sb.max = 100
         sb.progress = (fx.strength * 100).toInt()
         sb.progressTintList = ColorStateList.valueOf(amber)
-        sb.thumbTintList = ColorStateList.valueOf(amber)
+        sb.thumbTintList = ColorStateList.valueOf(Color.WHITE)
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
                 fx.strength = p / 100f
@@ -835,28 +915,30 @@ class MainActivity : ComponentActivity() {
                 prefs().edit().putInt("strength", s?.progress ?: 100).apply()
             }
         })
-        sheet.addView(sb)
-        sheet.addView(switchRow("الطباعة على الصورة", "التاريخ البرتقالي وشاشة الكاميرا", fx.overlays) {
+        sheet.addView(sb, LinearLayout.LayoutParams(-1, -2))
+        sheet.addView(divider(), LinearLayout.LayoutParams(-1, 1).also { it.topMargin = dp(8) })
+        sheet.addView(switchRow(getString(R.string.set_overlay), getString(R.string.set_overlay_d), fx.overlays) {
             fx.overlays = it
             prefs().edit().putBoolean("overlays", it).apply()
         })
-        sheet.addView(switchRow("شبكة التكوين", null, gridOn) {
+        sheet.addView(divider(), LinearLayout.LayoutParams(-1, 1))
+        sheet.addView(switchRow(getString(R.string.set_grid), null, gridOn) {
             gridOn = it
             prefs().edit().putBoolean("grid", it).apply()
             updateTop()
         })
 
-        sheet.addView(title("تجربة الفيلم"))
-        sheet.addView(switchRow("حدّ الفيلم الحقيقي", "عدد صور محدود لكل كاميرا مثل الفيلم الفعلي", filmLimit) {
+        sheet.addView(section(getString(R.string.sec_film)))
+        sheet.addView(switchRow(getString(R.string.set_roll), getString(R.string.set_roll_d), filmLimit) {
             filmLimit = it
             prefs().edit().putBoolean("filmLimit", it).apply()
             updateCounter()
         })
 
-        d.setContentView(sheet)
+        d.setContentView(scroll)
         d.window?.let { w ->
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            w.setLayout(WindowManagerLP.MATCH, WindowManagerLP.WRAP)
+            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             w.setGravity(Gravity.BOTTOM)
         }
         d.show()
@@ -867,7 +949,7 @@ class MainActivity : ComponentActivity() {
     private fun showThumb() {
         val u = lastUri ?: return
         try {
-            thumb.setImageBitmap(contentResolver.loadThumbnail(u, Size(200, 200), null))
+            thumb.setImageBitmap(contentResolver.loadThumbnail(u, Size(220, 220), null))
         } catch (e: Exception) {
         }
     }
@@ -898,14 +980,9 @@ class MainActivity : ComponentActivity() {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(i)
         } catch (e: Exception) {
-            toast("لا يوجد تطبيق لعرضها")
+            toast(R.string.toast_no_viewer)
         }
     }
-}
-
-private object WindowManagerLP {
-    const val MATCH = android.view.ViewGroup.LayoutParams.MATCH_PARENT
-    const val WRAP = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 }
 
 /** Rule-of-thirds lines over the visible picture area. */
@@ -914,7 +991,7 @@ private class GridView(ctx: Context) : View(ctx) {
     var aspect = 0.75f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).also {
         it.color = Color.argb(110, 255, 255, 255)
-        it.strokeWidth = 1.5f * ctx.resources.displayMetrics.density
+        it.strokeWidth = 1.2f * ctx.resources.displayMetrics.density
     }
 
     override fun onDraw(c: Canvas) {
