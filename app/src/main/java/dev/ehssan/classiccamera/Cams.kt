@@ -88,5 +88,15 @@ object Cams {
         )
     )
 
+    /** Roll length of the real camera; 0 means unlimited. */
+    fun exposures(id: String): Int = when (id) {
+        "instant" -> 10
+        "disposable" -> 27
+        "film35" -> 36
+        "rangefinder" -> 36
+        "toy" -> 12
+        else -> 0
+    }
+
     fun byId(id: String?): Look = all.firstOrNull { it.id == id } ?: all[0]
 }

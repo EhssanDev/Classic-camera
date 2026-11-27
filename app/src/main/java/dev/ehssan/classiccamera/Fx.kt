@@ -55,6 +55,7 @@ uniform vec4 uFx4;   // pixel, bw, frame, band
 uniform vec4 uFx5;   // edgeBlur
 uniform vec4 uWin;
 uniform float uOv;
+uniform float uMix;
 
 const vec3 W = vec3(0.2126, 0.7152, 0.0722);
 
@@ -193,6 +194,7 @@ void main() {
         c = 1.0 - (1.0 - c) * (1.0 - lk * lc);
     }
 
+    c = mix(src(p), c, uMix);
     c = clamp(c, 0.0, 1.0);
 
     vec3 outc = c;
@@ -260,6 +262,8 @@ class FxProcessor : SurfaceProcessor {
 
     @Volatile var look: Look = Cams.all[0]
     @Volatile var recording = false
+    @Volatile var strength = 1f
+    @Volatile var overlays = true
     @Volatile var recStart = 0L
 
     private var core: Core? = null
@@ -422,7 +426,8 @@ class FxProcessor : SurfaceProcessor {
             GLES20.glUniform4f(u("uFx4"), l.pixel, l.bw, l.frame.toFloat(), l.band)
             GLES20.glUniform4f(u("uFx5"), l.edgeBlur, 0f, 0f, 0f)
             GLES20.glUniform4f(u("uWin"), l.win[0], l.win[1], l.win[2], l.win[3])
-            GLES20.glUniform1f(u("uOv"), if (l.overlay != 0) 1f else 0f)
+            GLES20.glUniform1f(u("uOv"), if (l.overlay != 0 && overlays) 1f else 0f)
+            GLES20.glUniform1f(u("uMix"), strength)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             EGLExt.eglPresentationTimeANDROID(c.dpy, o.egl, ts)
             EGL14.eglSwapBuffers(c.dpy, o.egl)
